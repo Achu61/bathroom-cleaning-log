@@ -31,35 +31,29 @@ button.p{background:var(--ac);border-color:var(--ac);color:#fff}
 </head>
 <body>
 <main id="app"><p class="mu">Loading…</p></main>
-<script src="config.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script>
-let BATH=[],bById={},me=null,token="",needsSetup=false,users=[],logs=[],last=[],tab="clean",msg="",err="",qrBase="",filt={d:"",b:"",u:"",s:""};
+let BATH=[],bById={},me=null,needsSetup=false,users=[],logs=[],last=[],tab="clean",msg="",err="",qrBase="",filt={d:"",b:"",u:"",s:""};
 const $=s=>document.querySelector(s),app=$("#app");
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const fmt=t=>{const d=new Date(t);return d.toLocaleDateString([],{year:"numeric",month:"short",day:"2-digit"})+" "+d.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",second:"2-digit"})};
-const CFG=window.CONFIG||{};
-const rpc=async(fn,args={})=>{
-  const r=await fetch(CFG.SUPABASE_URL+"/rest/v1/rpc/"+fn,{method:"POST",headers:{"Content-Type":"application/json",apikey:CFG.SUPABASE_KEY},body:JSON.stringify(args)});
-  const j=await r.json().catch(()=>null);if(!r.ok)throw new Error((j&&j.message)||"Request failed");return j;
+const api=async(url,method="GET",body)=>{
+  const r=await fetch(url,{method,headers:{"Content-Type":"application/json"},body:body&&JSON.stringify(body)});
+  const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||"Request failed");return j;
 };
-const ls={get(){try{return localStorage.getItem("bc_token")||""}catch(e){return""}},set(v){try{v?localStorage.setItem("bc_token",v):localStorage.removeItem("bc_token")}catch(e){}}};
 const hashId=()=>{const h=location.hash.slice(1);return bById[h]?h:""};
 let scanned="";
 window.addEventListener("hashchange",()=>{scanned=hashId();render()});
 
 async function boot(){
-  if(!CFG.SUPABASE_KEY||CFG.SUPABASE_KEY.startsWith("PASTE"))throw new Error("Add your Supabase public key in config.js.");
-  BATH=await rpc("app_bathrooms");bById=Object.fromEntries(BATH.map(b=>[b.id,b]));scanned=hashId();
-  needsSetup=await rpc("app_status");token=ls.get();
-  if(token){try{me=await rpc("app_me",{t:token});await load()}catch(e){token="";ls.set("");me=null}}
-  render();
-  setInterval(async()=>{if(me&&me.role==="admin"&&["status","logs"].includes(tab)&&!document.activeElement.matches("input,select,textarea")){try{await load();render()}catch(e){}}},30000);
+  BATH=await api("/api/bathrooms");bById=Object.fromEntries(BATH.map(b=>[b.id,b]));scanned=hashId();
+  const s=await api("/api/me");needsSetup=s.needsSetup;me=s.user;
+  if(me)await load();render();
+  setInterval(async()=>{if(me&&me.role==="admin"&&["status","logs"].includes(tab)&&!document.activeElement.matches("input,select,textarea")){await load();render()}},30000);
 }
 async function load(){
-  logs=await rpc("app_logs",{t:token});
-  if(me.role==="admin"){last=await rpc("app_last",{t:token});users=await rpc("app_users",{t:token});if(!scanned&&tab==="clean")tab="status"}
+  logs=await api("/api/logs");
+  if(me.role==="admin"){last=await api("/api/last");users=await api("/api/users");if(!scanned&&tab==="clean")tab="status"}
 }
 const fd=f=>Object.fromEntries(new FormData(f));
 
@@ -87,12 +81,12 @@ function logsView(){const rows=filtered();
 <div><label>Bathroom</label><select data-f="b"><option value="">All</option>${BATH.map(b=>`<option value="${b.id}" ${filt.b===b.id?"selected":""}>${esc(b.name)} (${b.id})</option>`).join("")}</select></div>
 <div><label>Staff</label><select data-f="u"><option value="">All</option>${users.map(u=>`<option value="${esc(u.id)}" ${filt.u===u.id?"selected":""}>${esc(u.name)}</option>`).join("")}</select></div>
 <div><label>Status</label><select data-f="s"><option value="">All</option><option ${filt.s==="cleaned"?"selected":""}>cleaned</option><option ${filt.s==="not cleaned"?"selected":""}>not cleaned</option></select></div></div>
-<p><button data-a="xlsx">Download Excel (${rows.length})</button></p><div class="sc"><table><tr><th>Date &amp; time</th><th>Bathroom</th><th>Status</th><th>Staff</th><th>Remark</th></tr>
+<p><button data-a="csv">Download CSV (${rows.length})</button></p><div class="sc"><table><tr><th>Date &amp; time</th><th>Bathroom</th><th>Status</th><th>Staff</th><th>Remark</th></tr>
 ${rows.slice(0,300).map(l=>`<tr><td>${fmt(l.ts)}</td><td>${esc(l.bname)} <span class="mu">${l.bid}</span></td><td><span class="tag ${l.status==="cleaned"?"y":"n"}">${l.status}</span></td><td>${esc(l.uname)} <span class="mu">${esc(l.uid)}</span></td><td>${esc(l.note)}</td></tr>`).join("")}</table></div></div>`}
-function staffView(){return `<div class="card"><h2>Add staff</h2><form id="uf"><div class="row"><div><label>Name</label><input name="name"></div><div><label>User ID</label><input name="id" autocapitalize="none" required></div><div><label>Password</label><input name="pw" required></div><div><label>Role</label><select name="role"><option value="cleaner">Cleaner</option><option value="admin">Admin</option></select></div></div>
+function staffView(){return `<div class="card"><h2>Add staff</h2><form id="uf"><div class="row"><div><label>Name</label><input name="name"></div><div><label>User ID</label><input name="id" autocapitalize="none" required></div><div><label>Password</label><input name="pw" required></div><div><label>Role</label><select name="role"><option value="supervisor">Supervisor</option><option value="admin">Admin</option></select></div></div>
 <div class="err">${esc(err)}</div><p class="okm">${esc(msg)}</p><button class="p" type="submit">Add user</button></form></div>
 <div class="card"><h2>Users (${users.length})</h2><div class="sc"><table>${users.map(u=>`<tr><td>${esc(u.id)}</td><td>${esc(u.name)}</td><td>${u.role}</td><td>${u.id!==me.id?`<button data-a="pw" data-id="${esc(u.id)}">New password</button> <button data-a="del" data-id="${esc(u.id)}">Remove</button>`:"you"}</td></tr>`).join("")}</table></div></div>`}
-function qrView(){if(!qrBase)qrBase=location.href.split("#")[0];
+function qrView(){if(!qrBase)qrBase=location.origin+"/";
   return `<div class="card"><h2>QR codes</h2><p class="mu">One unique code per bathroom. If the app is served from another address (for example a public URL), change the link below, then print.</p><label>App link</label><input id="qb" value="${esc(qrBase)}"><p><button class="p" data-a="qrgo">Update codes</button> <button data-a="print">Print</button></p></div>
 <div class="qrs">${BATH.map(b=>`<div class="q"><div class="c" id="q-${b.id}"></div><b>${esc(b.name)}</b><span style="font-size:12px">${b.blk} · ${b.id}</span></div>`).join("")}</div>`}
 function drawQr(){if(typeof QRCode==="undefined")return;BATH.forEach(b=>{const el=document.getElementById("q-"+b.id);if(el){el.innerHTML="";new QRCode(el,{text:qrBase.replace(/#.*$/,"")+"#"+b.id,width:120,height:120})}})}
@@ -110,40 +104,32 @@ ${tab==="clean"?cleanView():tab==="status"?statusView():tab==="logs"?logsView():
 document.addEventListener("submit",async e=>{
   e.preventDefault();const f=fd(e.target);err="";msg="";
   try{
-    if(e.target.getAttribute("id")==="lf"){
-      const r=needsSetup?await rpc("app_setup",{i:f.id,n:f.name||"",p:f.pw}):await rpc("app_login",{i:f.id,p:f.pw});
-      token=r.token;ls.set(token);me={id:r.id,name:r.name,role:r.role};needsSetup=false;await load();
-    }
-    if(e.target.getAttribute("id")==="uf"){await rpc("app_add_user",{t:token,i:f.id,n:f.name,p:f.pw,r:f.role});msg="User added.";users=await rpc("app_users",{t:token})}
+    if(e.target.id==="lf"){const r=await api(needsSetup?"/api/setup":"/api/login","POST",f);const s=await api("/api/me");me=s.user;needsSetup=false;await load()}
+    if(e.target.id==="uf"){await api("/api/users","POST",f);msg="User added.";users=await api("/api/users")}
   }catch(x){err=x.message}
   render();
 });
 document.addEventListener("click",async e=>{
-  const t=e.target.closest("[data-t]");if(t){tab=t.dataset.t;msg="";err="";scanned="";history.replaceState(null,"",location.pathname+location.search);if(me.role==="admin"){try{await load()}catch(x){}}return render()}
+  const t=e.target.closest("[data-t]");if(t){tab=t.dataset.t;msg="";err="";scanned="";history.replaceState(null,"",location.pathname);if(me.role==="admin")await load();return render()}
   const a=e.target.closest("[data-a]");if(!a)return;const act=a.dataset.a;err="";
   try{
-    if(act==="out"){try{await rpc("app_logout",{t:token})}catch(x){}token="";ls.set("");me=null;tab="clean";render()}
-    if(act==="rec"){const r=await rpc("app_log",{t:token,b:scanned,s:a.dataset.s,n:($("#note")||{}).value||""});
-      msg=(a.dataset.s==="cleaned"?"Saved: CLEANED – ":"Saved: NOT cleaned – ")+r.bname+" at "+fmt(r.ts);scanned="";history.replaceState(null,"",location.pathname+location.search);await load();render()}
-    if(act==="xlsx"){
-      if(typeof XLSX==="undefined")throw new Error("Excel library could not load. Check the internet connection and try again.");
-      const H=["Date","Time","Block","Bathroom ID","Bathroom","Status","Staff ID","Staff name","Remark"];
-      const rows=filtered().map(r=>{const d=new Date(r.ts);return {"Date":d.toLocaleDateString("en-GB"),"Time":d.toLocaleTimeString("en-GB"),"Block":r.blk,"Bathroom ID":r.bid,"Bathroom":r.bname,"Status":r.status,"Staff ID":r.uid,"Staff name":r.uname,"Remark":r.note||""}});
-      const ws=XLSX.utils.json_to_sheet(rows,{header:H});ws["!cols"]=[{wch:12},{wch:10},{wch:11},{wch:11},{wch:30},{wch:12},{wch:12},{wch:22},{wch:30}];
-      const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,"Cleaning log");
-      XLSX.writeFile(wb,"cleaning-log-"+new Date().toLocaleDateString("en-CA")+".xlsx");
-    }
+    if(act==="out"){await api("/api/logout","POST");me=null;tab="clean";render()}
+    if(act==="rec"){const r=await api("/api/log","POST",{bid:scanned,status:a.dataset.s,note:($("#note")||{}).value});
+      msg=(a.dataset.s==="cleaned"?"Saved: CLEANED – ":"Saved: NOT cleaned – ")+r.bname+" at "+fmt(r.ts);scanned="";history.replaceState(null,"",location.pathname);await load();render()}
+    if(act==="csv"){const q=v=>'"'+String(v??"").replace(/"/g,'""')+'"';
+      const lines=[["Date","Time","Block","Bathroom ID","Bathroom","Status","Staff ID","Staff name","Note"].map(q).join(",")].concat(filtered().map(r=>{const d=new Date(r.ts);return [d.toLocaleDateString(),d.toLocaleTimeString(),r.blk,r.bid,r.bname,r.status,r.uid,r.uname,r.note].map(q).join(",")}));
+      const u=URL.createObjectURL(new Blob(["\ufeff"+lines.join("\n")],{type:"text/csv"}));const l=document.createElement("a");l.href=u;l.download="cleaning-log.csv";l.click();URL.revokeObjectURL(u)}
     if(act==="print")window.print();
     if(act==="qrgo"){qrBase=$("#qb").value.trim();drawQr()}
-    if(act==="pw"){const p=prompt("New password for "+a.dataset.id+" (6+ characters):");if(p){await rpc("app_set_pw",{t:token,i:a.dataset.id,p});msg="Password changed.";render()}}
-    if(act==="del"&&confirm("Remove user "+a.dataset.id+"?")){await rpc("app_del_user",{t:token,i:a.dataset.id});users=await rpc("app_users",{t:token});render()}
+    if(act==="pw"){const p=prompt("New password for "+a.dataset.id+" (6+ characters):");if(p){await api("/api/users/"+encodeURIComponent(a.dataset.id)+"/password","POST",{pw:p});msg="Password changed.";render()}}
+    if(act==="del"&&confirm("Remove user "+a.dataset.id+"?")){await api("/api/users/"+encodeURIComponent(a.dataset.id),"DELETE");users=await api("/api/users");render()}
   }catch(x){err=x.message;render()}
 });
 document.addEventListener("change",e=>{
-  if(e.target.getAttribute("id")==="pick"&&e.target.value){scanned=e.target.value;msg="";render()}
+  if(e.target.id==="pick"&&e.target.value){scanned=e.target.value;msg="";render()}
   if(e.target.dataset.f){filt[e.target.dataset.f]=e.target.value;render()}
 });
-boot().catch(x=>{app.innerHTML='<div class="card"><h2>Cannot start</h2><p>'+esc(x.message)+'</p></div>'});
+boot().catch(x=>{app.innerHTML='<div class="card"><h2>Cannot reach the server</h2><p>'+esc(x.message)+'</p></div>'});
 </script>
 </body>
 </html>
